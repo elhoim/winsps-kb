@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows Resource (WRC) file class."""
 
+import struct
 import unittest
 
 from winspsrc import resource_file
@@ -904,6 +905,35 @@ class WindowsResourceFileTest(test_lib.BaseTestCase):
         )
     )
 
+    def _CreateWrcStream(self, versions):
+        """Creates a WRC stream with version information resources.
+
+        Args:
+          versions (list[tuple[int, tuple[int, ...]]]): language identifier and
+              16-bit values of the file and product version, in the order of the
+              VS_FIXEDFILEINFO structure, per version information resource.
+
+        Returns:
+          TestWrcStream: WRC stream.
+        """
+        wrc_resource_item = TestWrcResourceItem(1)
+        for language_identifier, version_values in versions:
+            resource_data = bytearray(self._VERSION_INFORMATION_RESOURCE_DATA)
+            # The versions are stored after the signature and structure version.
+            offset = resource_data.index(b"\xbd\x04\xef\xfe") + 8
+            struct.pack_into("<8H", resource_data, offset, *version_values)
+
+            wrc_resource_sub_item = TestWrcResourceItem(language_identifier)
+            wrc_resource_sub_item.resource_data = bytes(resource_data)
+            wrc_resource_item.sub_items.append(wrc_resource_sub_item)
+
+        wrc_resource = TestWrcResource()
+        wrc_resource.items.append(wrc_resource_item)
+
+        wrc_stream = TestWrcStream()
+        wrc_stream.resources[0x10] = wrc_resource
+        return wrc_stream
+
     def testGetVersionInformationNoWrc(self):
         """Tests the _GetVersionInformation function."""
         test_file_path = self._GetTestFilePath(["nowrc_test.dll"])
@@ -969,6 +999,55 @@ class WindowsResourceFileTest(test_lib.BaseTestCase):
         windows_resource_file._GetVersionInformation()
         self.assertEqual(windows_resource_file.file_version, "0.0.0.0")
         self.assertEqual(windows_resource_file.product_version, "2.0.0.0")
+
+    def testGetVersionInformationResourceLanguage(self):
+        """Tests the language selection of _GetVersionInformationResource."""
+        wrc_stream = self._CreateWrcStream(
+            [
+                (0x0409, (0, 3, 0, 0, 0, 3, 0, 0)),
+                (0x0413, (0, 4, 0, 0, 0, 4, 0, 0)),
+            ]
+        )
+        # Without the preferred language the first sub item is used.
+        for language_identifier, expected_version in (
+            (0x0409, "3.0.0.0"),
+            (0x0413, "4.0.0.0"),
+            (0x0407, "3.0.0.0"),
+        ):
+            windows_resource_file = resource_file.WindowsResourceFile(
+                "C:\\Windows\\System32\\test.dll",
+                preferred_language_identifier=language_identifier,
+            )
+            windows_resource_file._wrc_stream = wrc_stream
+
+            self.assertEqual(windows_resource_file.file_version, expected_version)
+
+    def testGetVersionInformationMismatch(self):
+        """Tests the _GetVersionInformation function with different versions."""
+        windows_resource_file = resource_file.WindowsResourceFile(
+            "C:\\Windows\\System32\\test.dll"
+        )
+        windows_resource_file._wrc_stream = self._CreateWrcStream(
+            [(0x0409, (1, 10, 5, 19041, 3, 6, 7, 9600))]
+        )
+
+        with self.assertLogs(level="WARNING") as log_context:
+            windows_resource_file._GetVersionInformation()
+
+        self.assertEqual(windows_resource_file.file_version, "10.1.19041.5")
+        self.assertEqual(windows_resource_file.product_version, "6.3.9600.7")
+        self.assertIn(
+            "Mismatch between file version: 10.1.19041.5 and product version: "
+            "6.3.9600.7",
+            log_context.output[0],
+        )
+
+    def testCloseNotOpened(self):
+        """Tests the Close function on a file that is not open."""
+        windows_resource_file = resource_file.WindowsResourceFile("test.dll")
+
+        with self.assertRaisesRegex(OSError, "Not opened"):
+            windows_resource_file.Close()
 
     def testFileVersionProperty(self):
         """Tests the file_version property."""
