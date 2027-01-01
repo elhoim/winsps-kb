@@ -66,6 +66,37 @@ class YAMLPropertiesDefinitionsFileTest(test_lib.BaseTestCase):
         with self.assertRaises(RuntimeError):
             test_definitions_file._ReadPropertyDefinition({"bogus": "test"})
 
+    def testReadPropertyDefinitionWithLists(self):
+        """Tests the _ReadPropertyDefinition function with list values."""
+        test_definitions_file = yaml_definitions_file.YAMLPropertiesDefinitionsFile()
+
+        definition = test_definitions_file._ReadPropertyDefinition(
+            {
+                "alias": ["alias1", "alias2"],
+                "format_identifier": "000214a1-0000-0000-c000-000000000046",
+                "name": ["name1", "name2"],
+                "property_identifier": 0,
+                "shell_property_key": ["PKEY_1", "PKEY_2"],
+                "value_type": ["VT_UI4", "VT_I4"],
+            }
+        )
+        self.assertEqual(definition.aliases, set(["alias1", "alias2"]))
+        self.assertEqual(definition.names, set(["name1", "name2"]))
+        self.assertEqual(definition.property_identifier, 0)
+        self.assertEqual(definition.shell_property_keys, set(["PKEY_1", "PKEY_2"]))
+        self.assertEqual(definition.value_types, set(["VT_UI4", "VT_I4"]))
+        self.assertIsNone(definition.format_class)
+
+        definition = test_definitions_file._ReadPropertyDefinition(
+            {
+                "alias": "alias1",
+                "format_identifier": "000214a1-0000-0000-c000-000000000046",
+                "property_identifier": "Name",
+            }
+        )
+        self.assertEqual(definition.aliases, set(["alias1"]))
+        self.assertEqual(definition.names, set())
+
     def testReadFromFileObject(self):
         """Tests the _ReadFromFileObject function."""
         test_file_path = self._GetTestFilePath(["properties.yaml"])
